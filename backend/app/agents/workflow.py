@@ -9,9 +9,10 @@ from langgraph.graph import END, START, StateGraph
 from backend.app.rag.knowledge import retrieve
 from backend.app.services.career_analysis import match_role
 from backend.app.services.ollama import generate_text
+from backend.app.services.career_planner import create_career_plan
 
 
-TaskType = Literal["rag_query", "job_match"]
+TaskType = Literal["rag_query", "job_match", "career_plan"]
 
 
 class WorkflowState(TypedDict, total=False):
@@ -20,6 +21,8 @@ class WorkflowState(TypedDict, total=False):
     role_title: str
     job_description: str
     resume_text: str
+    skill_gaps: list[str]
+    weekly_hours: int
     retrieved_context: list[dict[str, str]]
     result: dict
     status: str
@@ -52,15 +55,22 @@ def match_job(state: WorkflowState) -> WorkflowState:
     return {"result": match.model_dump(), "status": "complete", "route": "job_match"}
 
 
+def plan_career(state: WorkflowState) -> WorkflowState:
+    plan = create_career_plan(state["role_title"], state.get("skill_gaps", []), state.get("weekly_hours", 5))
+    return {"result": plan.model_dump(), "status": "complete", "route": "career_plan"}
+
+
 def build_workflow():
     graph = StateGraph(WorkflowState)
     graph.add_node("router", lambda state: {"status": "routing"})
     graph.add_node("retrieve_context", retrieve_context)
     graph.add_node("match_job", match_job)
+    graph.add_node("plan_career", plan_career)
     graph.add_edge(START, "router")
-    graph.add_conditional_edges("router", route_task, {"rag_query": "retrieve_context", "job_match": "match_job"})
+    graph.add_conditional_edges("router", route_task, {"rag_query": "retrieve_context", "job_match": "match_job", "career_plan": "plan_career"})
     graph.add_edge("retrieve_context", END)
     graph.add_edge("match_job", END)
+    graph.add_edge("plan_career", END)
     return graph.compile()
 
 

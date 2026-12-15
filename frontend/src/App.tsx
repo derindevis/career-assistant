@@ -12,6 +12,12 @@ import {
   getSession,
   getSessions,
   uploadResume,
+  getCurrentUser,
+  clearAuthToken,
+  hasStoredToken,
+  login,
+  register,
+  generateCareerPlan,
   type HealthResponse,
   type ResumeUploadResponse,
   type ModelHealthResponse,
@@ -23,6 +29,7 @@ import {
   type RoadmapResponse,
   type SessionDetail,
   type SessionSummary,
+  type CareerPlanResponse,
 } from './services/api'
 
 type ConnectionState = 'loading' | 'connected' | 'error'
@@ -74,6 +81,16 @@ export default function App() {
   const [roadmapError, setRoadmapError] = useState('')
   const [history, setHistory] = useState<SessionSummary[]>([])
   const [selectedHistory, setSelectedHistory] = useState<SessionDetail | null>(null)
+  const [account, setAccount] = useState<string | null>(null)
+  const [authChecking, setAuthChecking] = useState(() => hasStoredToken())
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('register')
+  const [authUsername, setAuthUsername] = useState('')
+  const [authPassword, setAuthPassword] = useState('')
+  const [authError, setAuthError] = useState('')
+  const [isAuthenticating, setIsAuthenticating] = useState(false)
+  const [careerPlan, setCareerPlan] = useState<CareerPlanResponse | null>(null)
+  const [planError, setPlanError] = useState('')
+  const [isPlanning, setIsPlanning] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -95,6 +112,23 @@ export default function App() {
 
   useEffect(() => { getModelHealth().then(setModelHealth).catch(() => setModelHealth({ available: false, model: 'qwen2.5:3b', message: 'Ollama is not running locally.' })) }, [])
   useEffect(() => { getRoles().then(setRoles).catch(() => setRoles([])) }, [])
+  useEffect(() => {
+    if (!hasStoredToken()) return
+    getCurrentUser().then((result) => setAccount(result.username)).catch(() => clearAuthToken()).finally(() => setAuthChecking(false))
+  }, [])
+  useEffect(() => {
+    if (!account) return
+    getModelHealth().then(setModelHealth).catch(() => setModelHealth({ available: false, model: 'qwen2.5:3b', message: 'The model service is unavailable.' }))
+    getRoles().then(setRoles).catch(() => setRoles([]))
+  }, [account])
+
+  async function handleAuthentication() {
+    setIsAuthenticating(true); setAuthError('')
+    try {
+      const result = authMode === 'register' ? await register(authUsername, authPassword) : await login(authUsername, authPassword)
+      setAccount(result.username); setAuthPassword('')
+    } catch (failure) { setAuthError(failure instanceof Error ? failure.message : 'Could not sign in.') } finally { setIsAuthenticating(false) }
+  }
 
   async function handleResumeUpload() {
     if (!selectedResume) {
@@ -147,13 +181,22 @@ export default function App() {
     setRoadmapError(''); setRoadmap(null)
     try { setRoadmap(await generateRoadmap(roadmapRole, jobMatch?.missing_or_unverified_skills ?? [], sessionId)) } catch (failure) { setRoadmapError(failure instanceof Error ? failure.message : 'Roadmap generation failed.') }
   }
+  async function handleCareerPlan() {
+    setPlanError(''); setCareerPlan(null); setIsPlanning(true)
+    try { setCareerPlan(await generateCareerPlan(roadmapRole, jobMatch?.missing_or_unverified_skills ?? [], 5, sessionId)) } catch (failure) { setPlanError(failure instanceof Error ? failure.message : 'Career plan creation failed.') } finally { setIsPlanning(false) }
+  }
   async function loadHistory() { try { setHistory(await getSessions()) } catch { setHistory([]) } }
   async function openHistory(id: string) { try { setSelectedHistory(await getSession(id)) } catch { setSelectedHistory(null) } }
+
+  if (authChecking) return <main className="app-shell"><section className="hero"><p>Checking your secure session…</p></section></main>
+  if (!account) return (
+    <main className="app-shell"><section className="hero" aria-labelledby="auth-title"><p className="eyebrow">Hermes AI Career Assistant</p><h1 id="auth-title">Your private career workspace</h1><p className="hero-copy">Create an account to keep resumes, plans, and practice history separate.</p><div className="upload-card"><label htmlFor="auth-username">Username</label><input id="auth-username" value={authUsername} onChange={(event) => setAuthUsername(event.target.value)} autoComplete="username" /><label htmlFor="auth-password">Password</label><input id="auth-password" type="password" value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} autoComplete={authMode === 'register' ? 'new-password' : 'current-password'} /><button type="button" onClick={handleAuthentication} disabled={isAuthenticating}>{isAuthenticating ? 'Please wait…' : authMode === 'register' ? 'Create secure account' : 'Sign in'}</button>{authError && <p className="form-error" role="alert">{authError}</p>}<button type="button" className="secondary-button" onClick={() => { setAuthMode(authMode === 'register' ? 'login' : 'register'); setAuthError('') }}>{authMode === 'register' ? 'Already have an account? Sign in' : 'Need an account? Register'}</button></div></section></main>
+  )
 
   return (
     <main className="app-shell">
       <header className="topbar">
-        <a className="brand" href="#overview">Career Assistant</a>
+        <a className="brand" href="#overview">Career Assistant</a><span className="account-label">Signed in as {account} · <button type="button" className="link-button" onClick={() => { clearAuthToken(); setAccount(null) }}>Sign out</button></span>
         <nav aria-label="Primary navigation">
           <a href="#overview">Overview</a>
           <a href="#resume">Resume</a>
@@ -175,7 +218,7 @@ export default function App() {
           <div>
             <strong>
               {connectionState === 'loading' && 'Checking local backend…'}
-              {connectionState === 'connected' && 'Local backend connected'}
+              {connectionState === 'connected' && 'Secure backend connected'}
               {connectionState === 'error' && 'Local backend unavailable'}
             </strong>
             <p>
@@ -281,6 +324,8 @@ export default function App() {
       </section>
 
       <section id="roadmap" className="resume-panel" aria-labelledby="roadmap-title"><div className="section-heading"><p className="eyebrow">Career roadmap</p><h2 id="roadmap-title">Template-led next steps</h2><p className="section-copy">Topics missing from your latest job match are highlighted.</p></div><div className="upload-card"><label htmlFor="roadmap-role">Role</label><select id="roadmap-role" value={roadmapRole} onChange={(event) => setRoadmapRole(event.target.value)}>{roles.map((item) => <option key={item}>{item}</option>)}</select><button type="button" onClick={handleRoadmap}>Generate roadmap</button>{roadmapError && <p className="form-error" role="alert">{roadmapError}</p>}{roadmap && <section className="analysis-result"><p>{roadmap.note}</p><ol>{roadmap.stages.map((stage) => <li className={stage.highlighted ? 'highlighted-stage' : ''} key={stage.topic}><strong>{stage.topic}</strong> — {stage.objective}<br />Practice: {stage.suggested_practice}</li>)}</ol></section>}</div></section>
+
+      <section className="resume-panel" aria-labelledby="planner-title"><div className="section-heading"><p className="eyebrow">Agentic career planner</p><h2 id="planner-title">Turn gaps into weekly actions</h2><p className="section-copy">The planner prioritises your role and skill gaps, then saves a bounded plan. It never applies to jobs or takes external actions.</p></div><div className="upload-card"><button type="button" onClick={handleCareerPlan} disabled={isPlanning}>{isPlanning ? 'Creating your plan…' : 'Create weekly career plan'}</button>{planError && <p className="form-error" role="alert">{planError}</p>}{careerPlan && <section className="analysis-result"><p>{careerPlan.explanation}</p><ol>{careerPlan.tasks.map((task) => <li key={`${task.week}-${task.title}`}><strong>Week {task.week}: {task.title}</strong> — {task.objective}<br />Practice: {task.practice}</li>)}</ol></section>}</div></section>
 
       <section id="history" className="resume-panel" aria-labelledby="history-title"><div className="section-heading"><p className="eyebrow">History</p><h2 id="history-title">Saved local sessions</h2><p className="section-copy">Results persist in the local SQLite database.</p></div><div className="upload-card"><button type="button" onClick={loadHistory}>Refresh session history</button>{history.length > 0 && <ul className="history-list">{history.map((item) => <li key={item.id}><button className="history-button" type="button" onClick={() => openHistory(item.id)}>{item.selected_role || item.title} · {new Date(item.created_at * 1000).toLocaleString()}</button></li>)}</ul>}{selectedHistory && <section className="analysis-result"><h3>{selectedHistory.selected_role || selectedHistory.title}</h3><p>{selectedHistory.resume_analyses.length} resume analysis, {selectedHistory.job_matches.length} job match, {selectedHistory.interview_results.length} interview result, and {selectedHistory.roadmaps.length} roadmap record(s) saved.</p></section>}</div></section>
     </main>

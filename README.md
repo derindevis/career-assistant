@@ -1,6 +1,6 @@
 # Autonomous AI Career Assistant
 
-A local-first career preparation MVP for students and entry-level candidates. The browser talks only to FastAPI on the same computer; FastAPI uses the locally installed Ollama model. No hosted LLM inference is used.
+A full-stack, privacy-focused AI career assistant for students and entry-level candidates. It uses Qwen through Ollama, FastAPI, React, SQLite, ChromaDB, and LangGraph. It runs locally during development and includes a complete Docker deployment design for one Oracle Cloud VM.
 
 ## What works
 
@@ -12,11 +12,14 @@ A local-first career preparation MVP for students and entry-level candidates. Th
 - Real LangGraph routing for RAG and job-match tasks.
 - Editable template-led roadmaps with missing/unverified skills highlighted.
 - SQLite-backed local session history for analyses, matches, interview feedback, and roadmaps.
+- Account registration, scrypt password hashing, signed 12-hour bearer tokens, and per-user resume/session isolation.
+- A bounded LangGraph career planner that prioritises skill gaps and saves weekly tasks; it does not take external actions.
+- Production security headers, restrictive CORS, request limits for uploads/auth/LLM actions, and Docker/Caddy deployment files.
 
 ## Important limitations
 
 - Only selectable-text PDFs are supported. OCR for scanned PDFs is not included.
-- Qwen runs locally via `qwen2.5:3b`; on this 4 GB GPU it is intentionally configured with concise prompts and a 2,048-token context, so responses can take time.
+- Qwen runs via `qwen2.5:3b`; CPU-only cloud inference is slower than local GPU inference.
 - Job-match percentages are skill-coverage estimates, not hiring probabilities.
 - Interview feedback is AI-generated practice guidance, not an official assessment.
 - Full multi-question mock interviews remain a future enhancement; Practice Mode is the implemented flow.
@@ -72,7 +75,7 @@ Set-Location .\frontend
 npm run dev
 ```
 
-Open `http://localhost:5173`. Backend docs are at `http://127.0.0.1:8000/docs`.
+Open `http://localhost:5173`, create an account, then sign in. Backend docs are at `http://127.0.0.1:8000/docs`.
 
 ## Run locally (Command Prompt)
 
@@ -120,3 +123,9 @@ React/Vite -> FastAPI -> Ollama (local Qwen 2.5 3B)
 ```
 
 RAG retrieves local text chunks and supplies them to Qwen at inference time; it does not train or fine-tune the model.
+
+## Production deployment
+
+The complete application can run on one Oracle Cloud Always Free Ampere VM: Caddy serves the React app and HTTPS, FastAPI provides the API, Ollama runs Qwen, and named Docker volumes retain SQLite, ChromaDB, uploads, and the model.
+
+Follow [the OCI deployment guide](deployment/oci-deploy.md). You need a domain name for HTTPS, an Oracle account, and a unique `APP_SECRET_KEY`. Do not commit `.env.production` or expose ports 8000/11434 publicly.

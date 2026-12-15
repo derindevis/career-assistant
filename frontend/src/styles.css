@@ -11,6 +11,7 @@ a { color: inherit; text-decoration: none; }
 .app-shell { max-width: 1180px; margin: 0 auto; padding: 0 28px 64px; }
 .topbar { display: flex; align-items: center; justify-content: space-between; min-height: 82px; border-bottom: 1px solid #dde3ed; }
 .brand { font-weight: 800; letter-spacing: -0.03em; font-size: 1.15rem; color: #14213d; }
+.account-label { color: #647086; font-size: .84rem; margin-left: auto; margin-right: 22px; }.link-button { background: transparent; border: 0; color: #1d4fc4; cursor: pointer; font: inherit; padding: 0; text-decoration: underline; }
 nav { display: flex; gap: 22px; color: #526176; font-size: 0.94rem; }
 nav a:hover, nav a:focus-visible { color: #2456d3; }
 .hero { padding: 88px 0 58px; max-width: 770px; }

@@ -25,7 +25,9 @@ class KnowledgeBaseError(RuntimeError):
 @lru_cache(maxsize=1)
 def _embedding_model() -> SentenceTransformer:
     try:
-        return SentenceTransformer(EMBEDDING_MODEL, device="cpu")
+        # The image preloads MiniLM. Offline loading prevents resume text or queries
+        # from causing background requests to Hugging Face at runtime.
+        return SentenceTransformer(EMBEDDING_MODEL, device="cpu", local_files_only=True)
     except Exception as error:
         raise KnowledgeBaseError("The local MiniLM embedding model could not be loaded.") from error
 
