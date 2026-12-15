@@ -1,6 +1,6 @@
 services:
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.22
     restart: unless-stopped
     volumes:
       - ollama_models:/root/.ollama
@@ -11,8 +11,8 @@ services:
       retries: 12
 
   model-bootstrap:
-    image: ollama/ollama:latest
-    restart: "no"
+    image: ollama/ollama:0.40.22
+    restart: on-failure
     environment:
       OLLAMA_HOST: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
@@ -33,11 +33,18 @@ services:
       APP_DATA_DIR: /app/data
       OLLAMA_BASE_URL: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
+      FORWARDED_ALLOW_IPS: "*"
     volumes:
       - app_data:/app/data
     depends_on:
       ollama:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   web:
     build:
@@ -52,7 +59,13 @@ services:
       - "80:80"
       - "443:443"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 80 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
 volumes:
   ollama_models:

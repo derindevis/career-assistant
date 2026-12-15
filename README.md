@@ -12,7 +12,7 @@ A full-stack, privacy-focused AI career assistant for students and entry-level c
 - Real LangGraph routing for RAG and job-match tasks.
 - Editable template-led roadmaps with missing/unverified skills highlighted.
 - SQLite-backed local session history for analyses, matches, interview feedback, and roadmaps.
-- Account registration, scrypt password hashing, signed 12-hour bearer tokens, and per-user resume/session isolation.
+- Account registration, scrypt password hashing, HttpOnly SameSite session cookies with 12-hour signed sessions, server-side logout/password-change revocation, and per-user resume/session isolation.
 - A bounded LangGraph career planner that prioritises skill gaps and saves weekly tasks; it does not take external actions.
 - Production security headers, restrictive CORS, request limits for uploads/auth/LLM actions, and Docker/Caddy deployment files.
 
@@ -22,7 +22,7 @@ A full-stack, privacy-focused AI career assistant for students and entry-level c
 - Qwen runs via `qwen2.5:3b`; CPU-only cloud inference is slower than local GPU inference.
 - Job-match percentages are skill-coverage estimates, not hiring probabilities.
 - Interview feedback is AI-generated practice guidance, not an official assessment.
-- Full multi-question mock interviews remain a future enhancement; Practice Mode is the implemented flow.
+- Interview practice evaluates one typed answer at a time; full multi-question mock interviews are not included.
 
 ## Prerequisites
 

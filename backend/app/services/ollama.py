@@ -28,6 +28,8 @@ def get_model_status() -> dict[str, str | bool]:
         payload = _request_json("/api/tags", None, method="GET")
     except OllamaUnavailableError:
         return {"available": False, "model": OLLAMA_MODEL, "message": "Ollama is not running locally."}
+    except OllamaResponseError:
+        return {"available": False, "model": OLLAMA_MODEL, "message": "Ollama returned an unexpected response."}
 
     model_names = {model.get("name") for model in payload.get("models", [])}
     if OLLAMA_MODEL not in model_names:
@@ -39,7 +41,14 @@ def get_model_status() -> dict[str, str | bool]:
     return {"available": True, "model": OLLAMA_MODEL, "message": "Local Qwen model is ready."}
 
 
-def generate_json(*, prompt: str, schema: dict[str, Any], retry_prompt: str | None = None) -> dict[str, Any]:
+def generate_json(
+    *,
+    prompt: str,
+    schema: dict[str, Any],
+    retry_prompt: str | None = None,
+    num_ctx: int = 2048,
+    num_predict: int = 700,
+) -> dict[str, Any]:
     """Ask the configured local model for schema-shaped JSON with bounded output."""
     payload = {
         "model": OLLAMA_MODEL,
@@ -47,7 +56,7 @@ def generate_json(*, prompt: str, schema: dict[str, Any], retry_prompt: str | No
         "format": schema,
         "stream": False,
         "keep_alive": "0",
-        "options": {"temperature": 0, "num_ctx": 2048, "num_predict": 700},
+        "options": {"temperature": 0, "num_ctx": num_ctx, "num_predict": num_predict},
     }
     response = _request_json("/api/generate", payload)
     raw_response = response.get("response")
@@ -89,5 +98,9 @@ def _request_json(path: str, payload: dict[str, Any] | None, method: str = "POST
     try:
         with urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
             return json.loads(response.read().decode("utf-8"))
-    except (HTTPError, URLError, TimeoutError, json.JSONDecodeError) as error:
+    except HTTPError as error:
+        raise OllamaResponseError(f"Ollama rejected the request with HTTP {error.code}.") from error
+    except (URLError, TimeoutError) as error:
         raise OllamaUnavailableError("Local Ollama is unavailable. Start Ollama and confirm qwen2.5:3b is installed.") from error
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise OllamaResponseError("Ollama returned an unreadable response.") from error

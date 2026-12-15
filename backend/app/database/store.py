@@ -3,34 +3,51 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 from uuid import uuid4
 
+from backend.app.settings import get_settings
 
-DATABASE_PATH = Path(__file__).resolve().parents[3] / "data" / "app.db"
+
+DATABASE_PATH = get_settings().data_directory / "app.db"
+_SAVABLE_TABLES = frozenset({"resume_analyses", "job_matches", "interview_results", "roadmaps", "career_plans"})
+_IDENTIFIER = re.compile(r"^[a-z_]+$")
 
 
-def _connection(database_path: Path | None = None) -> sqlite3.Connection:
+@contextmanager
+def _connection(database_path: Path | None = None) -> Iterator[sqlite3.Connection]:
     database_path = database_path or DATABASE_PATH
     database_path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(database_path)
     connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    connection.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, password_hash TEXT NOT NULL, created_at INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, title TEXT NOT NULL, selected_role TEXT, FOREIGN KEY(user_id) REFERENCES users(id));
-        CREATE TABLE IF NOT EXISTS resume_analyses (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, filename TEXT, summary_json TEXT NOT NULL, created_at INTEGER NOT NULL, FOREIGN KEY(session_id) REFERENCES sessions(id));
-        CREATE TABLE IF NOT EXISTS job_matches (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, role_title TEXT NOT NULL, result_json TEXT NOT NULL, created_at INTEGER NOT NULL, FOREIGN KEY(session_id) REFERENCES sessions(id));
-        CREATE TABLE IF NOT EXISTS interview_results (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL, score INTEGER NOT NULL, feedback_json TEXT NOT NULL, created_at INTEGER NOT NULL, FOREIGN KEY(session_id) REFERENCES sessions(id));
-        CREATE TABLE IF NOT EXISTS roadmaps (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, roadmap_json TEXT NOT NULL, created_at INTEGER NOT NULL, FOREIGN KEY(session_id) REFERENCES sessions(id));
-        CREATE TABLE IF NOT EXISTS career_plans (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, plan_json TEXT NOT NULL, created_at INTEGER NOT NULL, FOREIGN KEY(session_id) REFERENCES sessions(id));
-        """
-    )
-    _migrate_legacy_sessions(connection)
-    return connection
+    try:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, password_hash TEXT NOT NULL, created_at INTEGER NOT NULL, token_version INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, title TEXT NOT NULL, selected_role TEXT, FOREIGN KEY(user_id) REFERENCES users(id));
+            CREATE TABLE IF NOT EXISTS resume_analyses (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, filename TEXT, summary_json TEXT NOT NULL, created_at INTEGER NOT NULL, FOREIGN KEY(session_id) REFERENCES sessions(id));
+            CREATE TABLE IF NOT EXISTS job_matches (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, role_title TEXT NOT NULL, result_json TEXT NOT NULL, created_at INTEGER NOT NULL, FOREIGN KEY(session_id) REFERENCES sessions(id));
+            CREATE TABLE IF NOT EXISTS interview_results (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL, score INTEGER NOT NULL, feedback_json TEXT NOT NULL, created_at INTEGER NOT NULL, FOREIGN KEY(session_id) REFERENCES sessions(id));
+            CREATE TABLE IF NOT EXISTS roadmaps (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, roadmap_json TEXT NOT NULL, created_at INTEGER NOT NULL, FOREIGN KEY(session_id) REFERENCES sessions(id));
+            CREATE TABLE IF NOT EXISTS career_plans (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, plan_json TEXT NOT NULL, created_at INTEGER NOT NULL, FOREIGN KEY(session_id) REFERENCES sessions(id));
+            """
+        )
+        _migrate_legacy_sessions(connection)
+        _migrate_legacy_users(connection)
+        yield connection
+    except Exception:
+        connection.rollback()
+        raise
+    else:
+        connection.commit()
+    finally:
+        connection.close()
 
 
 def _migrate_legacy_sessions(connection: sqlite3.Connection) -> None:
@@ -40,26 +57,48 @@ def _migrate_legacy_sessions(connection: sqlite3.Connection) -> None:
         connection.execute("ALTER TABLE sessions ADD COLUMN user_id TEXT")
 
 
+def _migrate_legacy_users(connection: sqlite3.Connection) -> None:
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(users)")}
+    if "token_version" not in columns:
+        connection.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0")
+
+
 def create_user(username: str, password_hash: str) -> dict:
     user = {"id": uuid4().hex, "username": username, "password_hash": password_hash, "created_at": int(time.time())}
     try:
         with _connection() as connection:
             connection.execute("INSERT INTO users (id, username, password_hash, created_at) VALUES (:id, :username, :password_hash, :created_at)", user)
     except sqlite3.IntegrityError as error:
-        raise ValueError("That username is already registered.") from error
-    return user
+        raise ValueError("That username is not available. Choose a different username or sign in.") from error
+    return {**user, "token_version": 0}
 
 
 def get_user_by_username(username: str) -> dict | None:
     with _connection() as connection:
-        row = connection.execute("SELECT id, username, password_hash, created_at FROM users WHERE username = ?", (username,)).fetchone()
+        row = connection.execute("SELECT id, username, password_hash, created_at, token_version FROM users WHERE username = ?", (username,)).fetchone()
     return dict(row) if row else None
 
 
 def get_user_by_id(user_id: str) -> dict | None:
     with _connection() as connection:
-        row = connection.execute("SELECT id, username, password_hash, created_at FROM users WHERE id = ?", (user_id,)).fetchone()
+        row = connection.execute("SELECT id, username, password_hash, created_at, token_version FROM users WHERE id = ?", (user_id,)).fetchone()
     return dict(row) if row else None
+
+
+def revoke_user_tokens(user_id: str) -> int:
+    """Invalidate every session token issued for the user so far."""
+    with _connection() as connection:
+        connection.execute("UPDATE users SET token_version = token_version + 1 WHERE id = ?", (user_id,))
+        row = connection.execute("SELECT token_version FROM users WHERE id = ?", (user_id,)).fetchone()
+    return int(row["token_version"]) if row else 0
+
+
+def update_password(user_id: str, password_hash: str) -> int:
+    """Replace the password hash and revoke existing tokens, returning the new token version."""
+    with _connection() as connection:
+        connection.execute("UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?", (password_hash, user_id))
+        row = connection.execute("SELECT token_version FROM users WHERE id = ?", (user_id,)).fetchone()
+    return int(row["token_version"]) if row else 0
 
 
 def ensure_session(user_id: str, session_id: str | None, title: str = "Career practice session", selected_role: str | None = None) -> str:
@@ -96,7 +135,11 @@ def save_career_plan(session_id: str, plan: dict) -> None:
 
 
 def _save(table: str, session_id: str, values: dict) -> None:
+    if table not in _SAVABLE_TABLES:
+        raise ValueError("Unknown table.")
     record = {"id": uuid4().hex, "session_id": session_id, "created_at": int(time.time()), **values}
+    if not all(_IDENTIFIER.match(column) for column in record):
+        raise ValueError("Invalid column name.")
     columns = ", ".join(record)
     placeholders = ", ".join("?" for _ in record)
     with _connection() as connection:

@@ -1,6 +1,6 @@
 # Oracle Cloud Always Free deployment
 
-This is a complete deployment of the React frontend, FastAPI API, Ollama/Qwen, ChromaDB, SQLite, and persistent volumes on one VM. It is suitable for a small academic demonstration, not high-concurrency production traffic.
+This is a complete deployment of the React frontend, FastAPI API, Ollama/Qwen, ChromaDB, SQLite, and persistent volumes on one VM. It is sized for a single low-traffic VM, not high-concurrency production traffic.
 
 ## Prerequisites
 

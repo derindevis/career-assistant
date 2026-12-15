@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -39,9 +40,15 @@ def process_resume_pdf(
     extracted_text = _extract_text(content)
 
     uploads_directory.mkdir(parents=True, exist_ok=True)
-    _remove_active_resumes(uploads_directory)
     safe_filename = f"{uuid4().hex}.pdf"
-    (uploads_directory / safe_filename).write_bytes(content)
+    target_path = uploads_directory / safe_filename
+    temporary_path = uploads_directory / f"{safe_filename}.uploading"
+    try:
+        temporary_path.write_bytes(content)
+        os.replace(temporary_path, target_path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+    _remove_other_resumes(uploads_directory, keep=target_path)
 
     if not extracted_text:
         return ResumeExtractionResult(
@@ -49,7 +56,7 @@ def process_resume_pdf(
             extraction_status="empty_or_scanned",
             text_preview="",
             character_count=0,
-            message="No selectable text was found. This PDF may be scanned or empty; OCR is not included in this MVP.",
+            message="No selectable text was found. This PDF may be scanned or empty; OCR is not included in this app.",
         )
 
     return ResumeExtractionResult(
@@ -62,14 +69,27 @@ def process_resume_pdf(
 
 
 def get_active_resume_text(uploads_directory: Path) -> str:
-    """Read the sole active local resume without exposing a filesystem path."""
-    active_resumes = sorted(path for path in uploads_directory.glob("*.pdf") if path.is_file())
-    if not active_resumes:
+    """Read the newest active local resume without exposing a filesystem path."""
+    candidates: list[tuple[int, Path]] = []
+    for path in uploads_directory.glob("*.pdf"):
+        try:
+            if path.is_file():
+                candidates.append((path.stat().st_mtime_ns, path))
+        except FileNotFoundError:
+            continue
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    if not candidates:
         raise ResumeUploadError("Upload a text-based PDF resume before running this action.")
-    extracted_text = _extract_text(active_resumes[-1].read_bytes())
-    if not extracted_text:
-        raise ResumeUploadError("The active resume has no selectable text. OCR is not included in this MVP.")
-    return extracted_text
+    for _, resume_path in candidates:
+        try:
+            content = resume_path.read_bytes()
+        except FileNotFoundError:
+            continue
+        extracted_text = _extract_text(content)
+        if not extracted_text:
+            raise ResumeUploadError("The active resume has no selectable text. OCR is not included in this app.")
+        return extracted_text
+    raise ResumeUploadError("Upload a text-based PDF resume before running this action.")
 
 
 def _validate_upload(filename: str | None, content_type: str | None, content: bytes) -> None:
@@ -93,7 +113,7 @@ def _extract_text(content: bytes) -> str:
         raise ResumeUploadError("The PDF could not be read. Upload a valid, unencrypted PDF.") from error
 
 
-def _remove_active_resumes(uploads_directory: Path) -> None:
+def _remove_other_resumes(uploads_directory: Path, *, keep: Path) -> None:
     for existing_file in uploads_directory.glob("*.pdf"):
-        if existing_file.is_file():
-            existing_file.unlink()
+        if existing_file != keep and existing_file.is_file():
+            existing_file.unlink(missing_ok=True)

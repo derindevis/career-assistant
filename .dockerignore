@@ -1,0 +1,40 @@
+# Keep secrets, local tooling, and generated data out of Docker build contexts
+.git
+.gitignore
+.dockerignore
+.env
+.env.*
+.venv
+venv
+.agents
+.claude
+.codex
+.cursor
+.windsurf
+.opencode
+.taste-skill
+skills-lock.json
+
+# Python caches and test artifacts
+__pycache__
+*.py[cod]
+.pytest_cache
+test-tmp*
+backend/tests/.runtime-test-data
+
+# Frontend dependencies and build output
+frontend/node_modules
+frontend/dist
+
+# Local application data, uploads, and model caches
+data
+uploads
+chroma
+*.db
+*.sqlite
+*.sqlite3
+logs
+*.log
+.ollama
+models
+.cache

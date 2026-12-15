@@ -1,6 +1,8 @@
+import sqlite3
 from pathlib import Path
 
 from backend.app.database import store
+from backend.app.services.career_analysis import ROLE_REQUIREMENTS
 from backend.app.services.roadmaps import generate_roadmap
 
 
@@ -31,3 +33,30 @@ def test_roadmap_highlights_matching_skill_gaps() -> None:
     roadmap = generate_roadmap("Python Developer (entry level)", ["SQL", "Testing"])
     highlighted = {stage.topic for stage in roadmap.stages if stage.highlighted}
     assert highlighted == {"SQL", "Testing"}
+
+
+def test_roadmap_stages_are_elaborated_for_every_supported_role() -> None:
+    for role in ROLE_REQUIREMENTS:
+        roadmap = generate_roadmap(role)
+        assert roadmap.stages
+        for stage in roadmap.stages:
+            assert len(stage.key_concepts) >= 3
+            assert stage.objective
+            assert stage.suggested_practice
+            assert stage.deliverable
+            assert stage.estimated_time
+            assert "Create a focused mini-project or study note" not in stage.suggested_practice
+
+
+def test_legacy_user_table_is_migrated_with_token_version(tmp_path: Path, monkeypatch) -> None:
+    database_path = tmp_path / "legacy.db"
+    with sqlite3.connect(database_path) as connection:
+        connection.execute(
+            "CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, password_hash TEXT NOT NULL, created_at INTEGER NOT NULL)"
+        )
+        connection.execute("INSERT INTO users VALUES ('legacy-user', 'legacy', 'hash', 1)")
+    monkeypatch.setattr(store, "DATABASE_PATH", database_path)
+
+    user = store.get_user_by_id("legacy-user")
+    assert user is not None
+    assert user["token_version"] == 0

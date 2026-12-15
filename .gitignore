@@ -32,6 +32,16 @@ backend/tests/.runtime-test-data/
 models/
 .cache/
 
+# Local AI tooling and agent instructions (not part of the app)
+.agents/
+.claude/
+.codex/
+.cursor/
+.windsurf/
+.opencode/
+.taste-skill/
+skills-lock.json
+
 # Editor and OS files
 .vscode/
 .idea/
